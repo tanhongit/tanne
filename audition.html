@@ -36,6 +36,22 @@
             --beat-duration: 2s; /* 120 BPM mặc định */
         }
 
+        /* Ánh sáng nhấp nháy theo BPM */
+        @keyframes pulseBeat {
+            0%, 100% { opacity: 0.3; transform: scale(1); }
+            50% { opacity: 0.7; transform: scale(1.1); }
+        }
+        .stage-lights {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background:
+                    radial-gradient(circle at 15% 50%, rgba(0, 255, 255, 0.2) 0%, transparent 40%),
+                    radial-gradient(circle at 85% 30%, rgba(255, 0, 255, 0.25) 0%, transparent 40%);
+            z-index: -1;
+            pointer-events: none;
+            animation: pulseBeat var(--beat-duration) infinite ease-in-out;
+        }
+
         /* Chớp đỏ viền khi sai */
         @keyframes errorFlash {
             0%, 100% { box-shadow: 0 0 0 2px #000, inset 0 0 0 2px #444, 0 10px 20px rgba(0,0,0,0.5); }
@@ -138,6 +154,9 @@
 </head>
 <body class="h-screen flex flex-col items-center justify-center">
 
+<!-- Thêm hiệu ứng đèn sân khấu nhấp nháy theo BPM -->
+<div class="stage-lights"></div>
+
 <!-- HUD Cài Đặt (Top Left) -->
 <div class="absolute top-6 left-6 bg-black/60 p-4 rounded-xl border-2 border-fuchsia-500/50 backdrop-blur-md space-y-3 shadow-[0_0_15px_rgba(217,70,239,0.3)] scale-75 origin-top-left md:scale-100 z-50">
     <h2 class="text-fuchsia-400 font-bold mb-1 tracking-widest uppercase text-sm flex items-center gap-2">
@@ -171,16 +190,34 @@
             <label for="space-toggle" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-600 cursor-pointer"></label>
         </div>
     </div>
+
+    <div class="flex items-center gap-4 border-t border-white/10 pt-2 mt-2">
+        <label class="text-xs text-gray-300 w-20 uppercase font-bold">Âm Thanh:</label>
+        <div class="relative inline-block w-10 mr-2 align-middle select-none transition duration-200 ease-in">
+            <input type="checkbox" id="sound-toggle" class="toggle-checkbox absolute block w-5 h-5 rounded-full bg-white border-4 appearance-none cursor-pointer z-10 transition-transform duration-200 ease-in-out" checked/>
+            <label for="sound-toggle" class="toggle-label block overflow-hidden h-5 rounded-full bg-gray-600 cursor-pointer"></label>
+        </div>
+    </div>
 </div>
 
 <!-- HUD Điểm số (Top Right) -->
 <div class="absolute top-6 right-6 text-right scale-75 origin-top-right md:scale-100 z-50 bg-black/40 p-4 rounded-xl backdrop-blur-sm border border-white/10">
+    <div class="text-white/80 text-xs tracking-widest font-bold mb-1 uppercase">Score</div>
+    <div id="score-display" class="text-4xl font-arcade text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.8)] text-stroke-black mb-3">
+        0
+    </div>
+
     <div class="text-cyan-400 text-sm tracking-widest font-bold mb-1">COMBO</div>
     <div id="combo-display" class="text-5xl font-arcade text-transparent bg-clip-text bg-gradient-to-b from-yellow-300 via-orange-400 to-red-500 drop-shadow-[0_0_10px_rgba(250,204,21,0.5)] leading-none text-stroke-black">
         0
     </div>
-    <div class="text-gray-400 text-xs font-bold mt-3 mb-1">TỐC ĐỘ (KPM)</div>
-    <div id="speed-display" class="text-2xl font-bold text-white drop-shadow-[0_0_5px_rgba(255,255,255,0.8)]">0</div>
+
+    <div class="flex justify-end items-end gap-3 mt-4">
+        <div class="text-right">
+            <div class="text-gray-400 text-[10px] font-bold mb-0.5">KPM</div>
+            <div id="speed-display" class="text-xl font-bold text-white drop-shadow-[0_0_5px_rgba(255,255,255,0.8)] leading-none">0</div>
+        </div>
+    </div>
 </div>
 
 <!-- Popup PERFECT / MISS -->
@@ -247,6 +284,7 @@
     let currentSequence = [];
     let currentIndex = 0;
     let combo = 0;
+    let score = 0;
     let keysHit = 0;
     let startTime = Date.now();
     let isWaitingForSpace = false;
@@ -256,8 +294,12 @@
         level: 5, // Khởi đầu lv5 giống ảnh
         bpm: 120,
         chanceMode: false,
-        requireSpace: true
+        requireSpace: true,
+        sound: true
     };
+
+    // Biến Audio Context để phát âm thanh
+    let audioCtx;
 
     const container = document.getElementById('sequence-container');
     const levelSlider = document.getElementById('level-slider');
@@ -267,7 +309,9 @@
     const bpmDisplay = document.getElementById('bpm-display');
     const chanceToggle = document.getElementById('chance-toggle');
     const spaceToggle = document.getElementById('space-toggle');
+    const soundToggle = document.getElementById('sound-toggle');
     const comboDisplay = document.getElementById('combo-display');
+    const scoreDisplay = document.getElementById('score-display');
     const speedDisplay = document.getElementById('speed-display');
     const spaceHint = document.getElementById('space-hint');
     const judgmentContainer = document.getElementById('judgment-container');
@@ -276,6 +320,10 @@
 
     function init() {
         window.addEventListener("keydown", function(e) {
+            // Khởi tạo AudioContext ở lần tương tác đầu tiên của người dùng
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
             if(["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].indexOf(e.code) > -1) {
                 e.preventDefault();
             }
@@ -305,6 +353,10 @@
             resetGame(false);
         });
 
+        soundToggle.addEventListener('change', (e) => {
+            config.sound = e.target.checked;
+        });
+
         beatCursor.addEventListener('animationend', () => {
             if (isPlaying) {
                 sequenceFail();
@@ -319,6 +371,44 @@
     function updateBPM() {
         const duration = 240 / config.bpm;
         document.documentElement.style.setProperty('--beat-duration', duration + 's');
+    }
+
+    // --- HỆ THỐNG ÂM THANH (Web Audio API Synthesizer) ---
+    function playTone(freq, type, duration, vol = 0.1) {
+        if (!config.sound || !audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playSoundHit() {
+        playTone(800, 'square', 0.05, 0.05); // Tiếng tick nhẹ khi gõ mũi tên
+    }
+
+    function playSoundMistake() {
+        playTone(200, 'sawtooth', 0.1, 0.1); // Tiếng bíp cụt lủn khi gõ sai mũi tên
+    }
+
+    function playSoundJudgment(type) {
+        if (type === 'PERFECT' || type === 'GREAT') {
+            playTone(659.25, 'sine', 0.1, 0.15); // Nốt Mi
+            setTimeout(() => playTone(880.00, 'sine', 0.3, 0.15), 100); // Nốt La cao (Leng keng)
+        } else if (type === 'COOL') {
+            playTone(523.25, 'sine', 0.2, 0.1); // Nốt Đô
+        } else if (type === 'BAD' || type === 'MISS') {
+            playTone(150, 'sawtooth', 0.4, 0.2); // Tiếng rè buzz thất bại
+        }
     }
 
     function evaluateHit() {
@@ -362,6 +452,7 @@
         }
 
         judgmentContainer.appendChild(textEl);
+        playSoundJudgment(type); // Phát âm thanh tương ứng
     }
 
     function generateSequence() {
@@ -444,6 +535,8 @@
         currentIndex = 0;
         isWaitingForSpace = false;
 
+        playSoundMistake(); // Phát tiếng sai mũi tên
+
         spaceHint.classList.remove('opacity-100');
         spaceHint.classList.add('opacity-0');
 
@@ -482,6 +575,7 @@
         if (pressedKey === currentTarget.expectedKey) {
             currentIndex++;
             keysHit++;
+            playSoundHit(); // Phát tiếng gõ trúng
 
             if (currentIndex >= currentSequence.length) {
                 if (config.requireSpace) {
@@ -504,6 +598,20 @@
         if (!isPlaying) return;
         isPlaying = false;
 
+        // Tính điểm
+        let baseScore = config.level * 1000;
+        let multi = 1;
+
+        if (judgment === 'PERFECT') multi = 1.5;
+        else if (judgment === 'GREAT') multi = 1.0;
+        else if (judgment === 'COOL') multi = 0.5;
+        else if (judgment === 'BAD') multi = 0.1;
+
+        // Tính Combo Bonus
+        const comboBonus = combo * 500;
+        score += Math.floor((baseScore * multi) + comboBonus);
+        scoreDisplay.textContent = score.toLocaleString('en-US'); // Thêm dấu phẩy nghìn
+
         if (judgment === 'BAD') {
             combo = 0;
         } else {
@@ -524,6 +632,7 @@
 
         combo = 0;
         comboDisplay.textContent = combo;
+        // Không trừ điểm khi Miss (giống game)
 
         showJudgment('MISS');
 
@@ -540,6 +649,8 @@
         if (resetCombo) {
             combo = 0;
             comboDisplay.textContent = combo;
+            score = 0;
+            scoreDisplay.textContent = score;
         }
         generateSequence();
     }
